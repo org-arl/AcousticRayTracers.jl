@@ -418,6 +418,8 @@ function _ray_event!(i, ndx::AbstractVector, crossbuf, evref, knots, a, b)
   end
 end
 
+const _knot_boundary_tol = 2e-6
+
 # depths at which the soundspeed gradient is discontinuous, for piecewise-linear
 # (SampledField ... interp=Linear()) depth-only SSPs. The dynamic ray tracing
 # equations integrate p using ∂²c/∂z², which contains a delta at such depths that
@@ -436,10 +438,12 @@ function _gradient_discontinuities(env)
   cs = [value(ss, z) for z ∈ zs]
   n = length(zs)
   slopes = [(cs[k+1] - cs[k]) / (zs[k+1] - zs[k]) for k ∈ 1:n-1]
-  zmax = minimum(env.altimetry) - 1e-3
-  zmin = -maximum(env.bathymetry) + 1e-3
-  list = [(zs[k], k == 1 ? zero(slopes[1]) : slopes[k-1],
-           k == n ? zero(slopes[1]) : slopes[k], cs[k]) for k ∈ 1:n]
+  zmax = minimum(env.altimetry)
+  zmin = -maximum(env.bathymetry)
+  glo = zs[1] ≤ zmin + 1e-3 ? slopes[1] : zero(slopes[1])
+  ghi = zs[n] ≥ zmax - 1e-3 ? slopes[n-1] : zero(slopes[1])
+  list = [(zs[k], k == 1 ? glo : slopes[k-1],
+           k == n ? ghi : slopes[k], cs[k]) for k ∈ 1:n]
   filter!(list) do (z, g₋, g₊, _)
     zmin < z < zmax && !(g₋ ≈ g₊)
   end
@@ -468,23 +472,24 @@ end
 # dp/ds = -∂²c ξ² q through dz/ds = c ζ gives Δp = -q ξ² Δ(∂c/∂z) / (c |ζ|),
 # independent of travel direction. Diverges at grazing (ray turning at the knot);
 # skipped for |sin θ| ≤ 1e-3, consistent with _reflect_pq. If the crossing point
-# lies at, within 1e-3 of, or beyond a boundary (a knot depth can coincide with
-# the seabed or surface, e.g. at a seamount top, or at the seabed where it is
-# shallower than elsewhere), the ray reflects rather than transmits:
+# lies at or beyond a boundary (a knot depth can coincide with the seabed or
+# surface, e.g. at a seamount top), the ray reflects rather than transmits:
 # terminate with the corresponding boundary event instead, as the restart could
 # otherwise land outside the water column and tunnel through the boundary.
 function _knot_jump!(i, (z_k, g₋, g₊, c_k), a, b, evref)
   u = i.u   # (r, z, ξ, ζ, t, p, q)
-  if u[2] ≥ value(a, (u[1], 0.0, 0.0)) - 1e-3
+  ξ, ζ, q = u[3], u[4], u[7]
+  ztop = value(a, (u[1], 0.0, 0.0))
+  zbot = -value(b, (u[1], 0.0, 0.0))
+  if u[2] ≥ ztop || (ζ > 0 && u[2] ≥ ztop - _knot_boundary_tol)
     evref[] = 1
     terminate!(i)
     return
-  elseif u[2] ≤ -value(b, (u[1], 0.0, 0.0)) + 1e-3
+  elseif u[2] ≤ zbot || (ζ < 0 && u[2] ≤ zbot + _knot_boundary_tol)
     evref[] = 2
     terminate!(i)
     return
   end
-  ξ, ζ, q = u[3], u[4], u[7]
   abs(ζ) * c_k ≤ 1e-3 && return
   Δp = -q * ξ^2 * (g₊ - g₋) / (c_k * abs(ζ))
   i.u = Base.setindex(u, u[6] + Δp, 6)
@@ -623,7 +628,7 @@ function _reflect_pq(qp, q, c, t̂, n̂, κ, gc)
   qp + q * RN
 end
 
-_water_side_gradient(∂c, zb, n̂z) = ∂c(zb + 1e-6 * sign(n̂z))
+_water_side_gradient(∂c, zb, n̂z) = ∂c(zb + _knot_boundary_tol / 2 * sign(n̂z))
 
 # trace a ray starting at tx1 with angle θ until it reaches rmax. ds controls the
 # spacing of points along the ray. If paths=true, also returns the ray path as a
@@ -729,7 +734,7 @@ function _trace(pm::RaySolver, tx1::AbstractAcousticSource, θ, rmax, ds=0.0; pa
       m = √(1 + a′^2)
       κ = a″ / m^3                       # positive: boundary convex into the water
       n̂ = SA[a′, -one(a′)] / m           # unit normal pointing into the water
-      gz = _water_side_gradient(∂cf, zmax, n̂[2])
+      gz = _water_side_gradient(∂cf, min(z, zmax), n̂[2])
       qp = _reflect_pq(qp, q, c, SA[cos(θ), sin(θ)], n̂, κ, SA[zero(gz), gz])
       θ = -θ + 2atan(a′)
     elseif ev == 2 && isapprox(z, zmin; atol=1e-3)   # hit the bottom
@@ -742,7 +747,7 @@ function _trace(pm::RaySolver, tx1::AbstractAcousticSource, θ, rmax, ds=0.0; pa
       m = √(1 + d′^2)
       κ = d″ / m^3                       # positive: boundary convex into the water
       n̂ = SA[d′, one(d′)] / m            # unit normal pointing into the water
-      gz = _water_side_gradient(∂cf, zmin, n̂[2])
+      gz = _water_side_gradient(∂cf, max(z, zmin), n̂[2])
       qp = _reflect_pq(qp, q, c, SA[cos(θ), sin(θ)], n̂, κ, SA[zero(gz), gz])
       θ = -θ - 2atan(d′)
     else
