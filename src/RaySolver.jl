@@ -429,7 +429,7 @@ const KNOT_BOUNDARY_TOL = 2 * WATER_SIDE_OFFSET
 # the ODE integration cannot see; a transmission correction to p is applied there
 # instead (see _knot_jump!). Returns nothing (no events needed) for smooth
 # profiles. list entries are (z_k, g₋, g₊, c_k) with g₋/g₊ the SSP slopes
-# below/above z_k (zero outside the sampled domain, per flat extrapolation) and
+# below/above z_k and
 # c_k = c(z_k); κ bounds the ray curvature (max |∂c|/c) and cmax the soundspeed,
 # both used by the knot step-size limiter. Knots at or outside the boundaries
 # are excluded: rays cannot cross them.
