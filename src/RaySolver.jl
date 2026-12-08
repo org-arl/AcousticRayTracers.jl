@@ -119,7 +119,7 @@ function UnderwaterAcoustics.acoustic_field(pm::RaySolver, tx::AbstractAcousticS
     complex(√sum(a -> abs2(a.ϕ), arr)) * db2amp(spl(tx))
   elseif mode === :coherent
     f = frequency(tx)
-    sum(a -> a.ϕ * cispi(2f * a.t), arr) * db2amp(spl(tx))
+    sum(a -> a.ϕ * cispi(-2f * a.t), arr) * db2amp(spl(tx))
   else
     error("Unknown mode :$mode")
   end
@@ -127,6 +127,8 @@ end
 
 # Gaussian beam implementation primarily based on ideas from:
 # [COA – Computational Ocean Acoustics, 2nd ed., ch. 3)]
+# COA uses the time dependence exp(-iωt), whereas we use exp(+iωt), so we use
+# the complex conjugate of any COA equation that carries a phase.
 function UnderwaterAcoustics.acoustic_field(pm::RaySolver, tx::AbstractAcousticSource, rxs::AcousticReceiverGrid2D; mode=:coherent)
   _check2d([tx], rxs)
   mode ∈ (:coherent, :incoherent) || error("Unknown mode :" * string(mode))
@@ -202,7 +204,7 @@ function UnderwaterAcoustics.acoustic_field(pm::RaySolver, tx::AbstractAcousticS
           n < 4W || continue                            # rx too far from ray segment
           A = C1 * sqrt(C2 / (cpa[1] * W))              # [COA (3.76)]
           if mode === :coherent
-            P = A * exp(-(n / W)^2) * cispi(2f * t)     # [COA (3.72), COA (3.75)]
+            P = A * exp(-(n / W)^2) * cispi(-2f * t)    # conjugate of [COA (3.72), COA (3.75)]
           else
             P = complex(abs2(A * exp(-(n / W)^2)), 0.0)
           end
@@ -687,12 +689,12 @@ function _trace(pm::RaySolver, tx1::AbstractAcousticSource, θ, rmax, ds=0.0; pa
         u[i][7] != 0.0 && (oqx = u[i][7])
       end
       push!(crossings, (; z=ux[2], t=t+ux[5], θ=atan(ux[4], ux[3]), q=ux[7],
-        A=A*cis(-π/2*kx), dir=Int(sign(ux[3])), D=D+sx, ns=s, nb=b, nsc=sc,
+        A=A*cis(π/2*kx), dir=Int(sign(ux[3])), D=D+sx, ns=s, nb=b, nsc=sc,
         pathlen=paths ? npath0+npts : 0))
     end
     t += dt
     D += dD
-    A *= cis(-π/2 * kmah)                 # [COA §3.4.1 (KMAH correction)]
+    A *= cis(π/2 * kmah)                  # conjugate of [COA §3.4.1 (KMAH correction)]
     zmin = -value(pm.env.bathymetry, (r, 0.0, 0.0))
     zmax = value(pm.env.altimetry, (r, 0.0, 0.0))
     p = (r, 0.0, clamp(z, zmin+ϵ, zmax-ϵ))
