@@ -90,6 +90,38 @@ end
   @test all(abs.([x1, x2, x3] - x[1,:]) .< 1.5)
 end
 
+@testitem "raysolver-phase" begin
+  using UnderwaterAcoustics
+  median(v) = sort(v)[(end + 1) ÷ 2]
+  f = 1000.0
+  ω = 2π * f
+  phase_error(x, y) = abs(rad2deg(angle(x / y)))
+  env = UnderwaterEnvironment(bathymetry=50.0, soundspeed=1500.0, seabed=FluidBoundary(1900.0, 1700.0, 0.0))
+  tx = AcousticSource(0.0, -20.0, f)
+  rxs = [AcousticReceiver(r, -30.0) for r ∈ 100.0:100.0:2000.0]
+  pm = RaySolver(env)
+  x = [acoustic_field(pm, tx, rx) for rx ∈ rxs]
+  x_sum = [sum(a -> a.ϕ * cis(-ω * a.t), arrivals(pm, tx, rx)) for rx ∈ rxs]
+  @test x_sum ≈ x
+  x_ref = [acoustic_field(PekerisRayTracer(env; max_bounces=32), tx, rx) for rx ∈ rxs]
+  @test median(phase_error.(x, x_ref)) < 5
+  @test median(phase_error.(x, conj.(x_ref))) > 45
+  x_grid = acoustic_field(pm, tx, AcousticReceiverGrid2D(100.0:100.0:2000.0, -30.0:-1.0:-30.0))[:,1]
+  @test median(phase_error.(x_grid, x)) < 5
+  @test median(phase_error.(x_grid, conj.(x))) > 45
+  # refracted arrivals carry only the caustic phase, +90° per caustic
+  munk(z) = (z̃ = 2 * (-z - 1300) / 1300; 1500.0 * (1 + 0.00737 * (z̃ - 1 + exp(-z̃))))
+  zs = 0.0:-50.0:-5000.0
+  env = UnderwaterEnvironment(bathymetry=5000.0, soundspeed=SampledField(munk.(zs); z=zs),
+    seabed=FluidBoundary(water_density(), 1500.0, 0.0))
+  pm = RaySolver(env; min_angle=-15°, max_angle=15°)
+  arr = arrivals(pm, AcousticSource(0.0, -1000.0, 50.0), AcousticReceiver(60e3, -1000.0); paths=false)
+  phases = [rad2deg(angle(a.ϕ)) for a ∈ arr if a.ns == 0 && a.nb == 0]
+  @test count(≈(90.0; atol=0.1), phases) == 2
+  @test count(≈(180.0; atol=0.1), abs.(phases)) == 1
+  @test length(phases) == 3
+end
+
 @testitem "raysolver-seamount-tl" begin
   using UnderwaterAcoustics
   bathy = SampledField([3000, 3000, 500, 3000, 3000]; x=[0, 10e3, 20e3, 30e3, 100e3])
