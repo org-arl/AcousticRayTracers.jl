@@ -418,7 +418,8 @@ function _ray_event!(i, ndx::AbstractVector, crossbuf, evref, knots, a, b)
   end
 end
 
-const _knot_boundary_tol = 2e-6
+const WATER_SIDE_OFFSET = 1e-6
+const KNOT_BOUNDARY_TOL = 2 * WATER_SIDE_OFFSET
 
 # depths at which the soundspeed gradient is discontinuous, for piecewise-linear
 # (SampledField ... interp=Linear()) depth-only SSPs. The dynamic ray tracing
@@ -481,11 +482,11 @@ function _knot_jump!(i, (z_k, g₋, g₊, c_k), a, b, evref)
   ξ, ζ, q = u[3], u[4], u[7]
   ztop = value(a, (u[1], 0.0, 0.0))
   zbot = -value(b, (u[1], 0.0, 0.0))
-  if u[2] ≥ ztop || (ζ > 0 && u[2] ≥ ztop - _knot_boundary_tol)
+  if u[2] ≥ ztop || (ζ > 0 && u[2] ≥ ztop - KNOT_BOUNDARY_TOL)
     evref[] = 1
     terminate!(i)
     return
-  elseif u[2] ≤ zbot || (ζ < 0 && u[2] ≤ zbot + _knot_boundary_tol)
+  elseif u[2] ≤ zbot || (ζ < 0 && u[2] ≤ zbot + KNOT_BOUNDARY_TOL)
     evref[] = 2
     terminate!(i)
     return
@@ -511,8 +512,8 @@ function _prepare_trace(T, pm)
     # untouched (the edge knot is then handled as a gradient discontinuity).
     z1, z2 = Float64.(extrema(ss.zrange))
     zb = -ForwardDiff.value(maximum(pm.env.bathymetry))
-    zlo = z1 ≤ zb + 1e-3 ? max(z1, zb) + 1e-6 : -Inf
-    zhi = z2 ≥ minimum(pm.env.altimetry) - 1e-3 ? z2 - 1e-6 : Inf
+    zlo = z1 ≤ zb + 1e-3 ? max(z1, zb) + WATER_SIDE_OFFSET : -Inf
+    zhi = z2 ≥ minimum(pm.env.altimetry) - 1e-3 ? z2 - WATER_SIDE_OFFSET : Inf
     c = z -> begin
       zc = clamp(z, zlo, zhi)
       value(ss, zc) + ∂(ss, zc, :z) * (z - zc)
@@ -628,7 +629,7 @@ function _reflect_pq(qp, q, c, t̂, n̂, κ, gc)
   qp + q * RN
 end
 
-_water_side_gradient(∂c, zb, n̂z) = ∂c(zb + _knot_boundary_tol / 2 * sign(n̂z))
+_water_side_gradient(∂c, zb, n̂z) = ∂c(zb + WATER_SIDE_OFFSET * sign(n̂z))
 
 # trace a ray starting at tx1 with angle θ until it reaches rmax. ds controls the
 # spacing of points along the ray. If paths=true, also returns the ray path as a
